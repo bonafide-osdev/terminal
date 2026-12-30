@@ -73,6 +73,26 @@ void type_key(u8 value, u32 keymasks){
 	ipc_reply(console_cap, &cvk, sizeof(cvk), NULL, 0);
 }
 
+void type_text(const char *text, size_t length){
+	union {
+		console_view_type cvt;
+		u8 room[sizeof(console_view_type) + CONSOLE_MAX_OUTPUT];
+	} m;
+	for(size_t at = 0; at < length;){
+		const size_t size = (length - at < CONSOLE_MAX_OUTPUT) ? length - at : CONSOLE_MAX_OUTPUT;
+		m.cvt.header = (console_packet){ CONSOLE_VIEW_TYPE_US, sizeof(m.cvt) - sizeof(console_packet) + size };
+		m.cvt.place = place;
+		memcpy(m.cvt.text, text + at, size);
+		while(!ipc_reply(console_cap, &m, sizeof(m.cvt) + size, NULL, 0)){ // (too much is waiting for it already)
+			if(over){
+				return;
+			}
+			usleep(10000);
+		}
+		at += size;
+	}
+}
+
 void look_back(int rows){
 	console_view_back cvb = { { CONSOLE_VIEW_BACK_US, sizeof(cvb) - sizeof(console_packet) }, place, rows, 0 };
 	ipc_reply(console_cap, &cvb, sizeof(cvb), NULL, 0);

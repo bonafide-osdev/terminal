@@ -24,11 +24,25 @@ static u32 width, height; // in characters
 static char *text = NULL; // what's in it now: height rows of width characters
 static u32 cursor_x, cursor_y;
 static bool keyboard = false;
+// What's been chosen with the mouse, to copy: from one place to another, which can be before it. (In characters from the top)
+static bool choosing = false; // the button's still held
+static size_t chosen_from, chosen_to; // (the same: nothing is)
 static u32 back = 0, most = 0; // how far back this is, and could be
+
+static bool is_chosen(size_t at){
+	return (at >= chosen_from) != (at >= chosen_to);
+}
 
 static void draw_cells(u32 x, u32 y, u32 count){
 	const int left = EDGE + x * font->width, top = EDGE + y * font->height;
-	draw_text(&window->picture, font, left, top, &text[(size_t)y * width + x], count, INK, PAPER);
+	for(u32 i = 0, same = 1; i < count; i += same, same = 1){ // (those that are chosen are the other way around)
+		const size_t at = (size_t)y * width + x + i;
+		const bool chosen = is_chosen(at);
+		while(i + same < count && is_chosen(at + same) == chosen){
+			same++;
+		}
+		draw_text(&window->picture, font, left + i * font->width, top, &text[at], same, chosen ? PAPER : INK, chosen ? INK : PAPER);
+	}
 	if(y == cursor_y && cursor_x >= x && cursor_x < x + count){
 		const char *under = &text[(size_t)y * width + cursor_x];
 		draw_text(&window->picture, font, EDGE + cursor_x * font->width, top, under, 1, PAPER, keyboard ? INK : CURSOR_AWAY);
@@ -39,6 +53,61 @@ static void draw_cells(u32 x, u32 y, u32 count){
 static void draw_cursor(void){
 	if(cursor_x < width && cursor_y < height){ // (it's past the end of a row that's full)
 		draw_cells(cursor_x, cursor_y, 1);
+	}
+}
+
+static void choose(size_t from, size_t to){
+	if(from != chosen_from || to != chosen_to){
+		chosen_from = from;
+		chosen_to = to;
+		for(u32 y = 0; y < height; y++){
+			draw_cells(0, y, width);
+		}
+	}
+}
+
+// The place between two characters that's nearest to this
+static size_t place_at(int x, int y){
+	const int column = (x - EDGE + (int)font->width / 2) / (int)font->width, row = (y - EDGE) / (int)font->height;
+	if(y < EDGE){
+		return 0;
+	}else if(row >= (int)height){
+		return (size_t)width * height;
+	}
+	return (size_t)row * width + ((x < EDGE) ? 0 : (column > (int)width) ? width : (u32)column);
+}
+
+// Without the spaces at the end of a row. One that's full goes on in the next, so there's no new line after it
+static void copy_chosen(void){
+	const size_t from = (chosen_from < chosen_to) ? chosen_from : chosen_to, to = (chosen_from < chosen_to) ? chosen_to : chosen_from;
+	char *copy = malloc(to - from + height + 1);
+	size_t length = 0;
+	if(copy == NULL || from == to){
+		free(copy);
+		return;
+	}
+	for(size_t at = from; at < to;){
+		const size_t next = (at / width + 1) * width, end = (next < to) ? next : to;
+		size_t last = end;
+		while(last > at && text[last - 1] == ' '){
+			last--;
+		}
+		memcpy(copy + length, text + at, last - at);
+		length += last - at;
+		if(end == next && end < to && last < next){
+			copy[length++] = '\n';
+		}
+		at = end;
+	}
+	ge_copy(copy, length);
+	free(copy);
+}
+
+static void paste(void){
+	char *what = ge_paste();
+	if(what != NULL){
+		type_text(what, strlen(what));
+		free(what);
 	}
 }
 
@@ -61,6 +130,8 @@ static bool open_window(const console_view_answer *a){
 	width = a->width;
 	height = a->height;
 	cursor_x = cursor_y = back = most = 0;
+	chosen_from = chosen_to = 0;
+	choosing = false;
 	text = malloc((size_t)width * height);
 	const u32 wide = width * font->width + 2 * EDGE, high = height * font->height + 2 * EDGE;
 	window = (text != NULL) ? ge_window_new(a->name, wide, high) : NULL;
@@ -87,6 +158,8 @@ static void show_row(u32 y, const char *row){
 		end--;
 	}
 	if(first < end){
+		choosing = false;
+		choose(0, 0); // (it isn't what they chose any more)
 		memcpy(&old[first], &row[first], end - first);
 		draw_cells(first, y, end - first);
 	}
@@ -147,10 +220,30 @@ void screen_event(const ge_event *e){
 			look_back((e->key == KEY_PAGE_UP) ? (int)height - 1 : 1 - (int)height);
 			return;
 		}
+		if((keymasks & CONSOLE_KP_SHIFT) && (keymasks & CONSOLE_KP_CTRL) && (e->key == KEY_C || e->key == KEY_V)){
+			if(e->again){
+				return;
+			}
+			if(e->key == KEY_C){
+				copy_chosen();
+			}else{
+				paste();
+			}
+			return;
+		}
 		const u8 value = con_key_value(e->key, keymasks);
 		if(value != 0){
 			type_key(value, keymasks);
 		}
+	}else if(e->type == GE_BUTTON && e->button == 0){
+		choosing = e->pressed;
+		if(e->pressed){
+			choose(place_at(e->x, e->y), place_at(e->x, e->y));
+			ge_show(window);
+		}
+	}else if(e->type == GE_MOVE && choosing){
+		choose(chosen_from, place_at(e->x, e->y));
+		ge_show(window);
 	}else if(e->type == GE_WHEEL){
 		static int turned = 0; // (some mice say less than a notch at a time)
 		turned += e->y;

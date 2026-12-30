@@ -13,6 +13,8 @@
 // ---- main.c ----
 // A key was pressed in the window
 void type_key(u8 value, u32 keymasks);
+// All of this was
+void type_text(const char *text, size_t length);
 // Show what was there before: this many rows further back
 void look_back(int rows);
 void stop_program(void);
