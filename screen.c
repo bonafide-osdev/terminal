@@ -15,6 +15,8 @@
 #define INK DRAW_RGB(0xD8, 0xD8, 0xD8)
 #define CURSOR_AWAY DRAW_RGB(0x70, 0x70, 0x70) // (keys aren't for this window)
 #define EDGE 4 // (around the text)
+#define BAR DRAW_RGB(0x1E, 0x82, 0x6E)
+#define WHEEL_ROWS 3 // for each notch
 
 static ge_window *window = NULL;
 static const draw_font *font;
@@ -22,6 +24,7 @@ static u32 width, height; // in characters
 static char *text = NULL; // what's in it now: height rows of width characters
 static u32 cursor_x, cursor_y;
 static bool keyboard = false;
+static u32 back = 0, most = 0; // how far back this is, and could be
 
 static void draw_cells(u32 x, u32 y, u32 count){
 	const int left = EDGE + x * font->width, top = EDGE + y * font->height;
@@ -39,13 +42,25 @@ static void draw_cursor(void){
 	}
 }
 
+// How far back it is, at the right edge. (Nothing, if it's the latest)
+static void draw_bar(void){
+	const u32 rows = most + height, room = window->picture.height;
+	const int size = (int)((u64)room * height / rows), top = (int)((u64)room * (most - back) / rows);
+	const int left = window->picture.width - EDGE + 1;
+	draw_fill(&window->picture, left, 0, EDGE - 1, room, PAPER);
+	if(back != 0){
+		draw_fill(&window->picture, left, top, EDGE - 1, (size < EDGE) ? EDGE : size, BAR);
+	}
+	ge_changed(window, left, 0, EDGE - 1, room);
+}
+
 static bool open_window(const console_view_answer *a){
 	u32 screen_width, screen_height;
 	ge_screen(&screen_width, &screen_height);
 	font = draw_font_for(screen_width);
 	width = a->width;
 	height = a->height;
-	cursor_x = cursor_y = 0;
+	cursor_x = cursor_y = back = most = 0;
 	text = malloc((size_t)width * height);
 	const u32 wide = width * font->width + 2 * EDGE, high = height * font->height + 2 * EDGE;
 	window = (text != NULL) ? ge_window_new(a->name, wide, high) : NULL;
@@ -91,10 +106,15 @@ bool screen_show(const console_view_answer *a){
 		show_row(a->row + i, &a->text[(size_t)i * width]);
 	}
 	if(old_x != cursor_x || old_y != cursor_y){
-		if(old_x < width){
+		if(old_x < width && old_y < height){
 			draw_cells(old_x, old_y, 1);
 		}
 		draw_cursor();
+	}
+	if(back != a->back || (back != 0 && most != a->most)){
+		back = a->back;
+		most = a->most;
+		draw_bar();
 	}
 	ge_show(window);
 	return true;
@@ -123,10 +143,19 @@ void screen_event(const ge_event *e){
 	}
 	if(e->type == GE_KEY && e->pressed){
 		const u32 keymasks = keymasks_of(e->modifiers);
+		if((keymasks & CONSOLE_KP_SHIFT) && (e->key == KEY_PAGE_UP || e->key == KEY_PAGE_DOWN)){
+			look_back((e->key == KEY_PAGE_UP) ? (int)height - 1 : 1 - (int)height);
+			return;
+		}
 		const u8 value = con_key_value(e->key, keymasks);
 		if(value != 0){
 			type_key(value, keymasks);
 		}
+	}else if(e->type == GE_WHEEL){
+		static int turned = 0; // (some mice say less than a notch at a time)
+		turned += e->y;
+		look_back(-(turned / CONSOLE_WHEEL_NOTCH) * WHEEL_ROWS);
+		turned %= CONSOLE_WHEEL_NOTCH;
 	}else if(e->type == GE_KEYBOARD){
 		keyboard = e->pressed;
 		draw_cursor();

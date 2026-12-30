@@ -73,6 +73,11 @@ void type_key(u8 value, u32 keymasks){
 	ipc_reply(console_cap, &cvk, sizeof(cvk), NULL, 0);
 }
 
+void look_back(int rows){
+	console_view_back cvb = { { CONSOLE_VIEW_BACK_US, sizeof(cvb) - sizeof(console_packet) }, place, rows, 0 };
+	ipc_reply(console_cap, &cvb, sizeof(cvb), NULL, 0);
+}
+
 // ---- The program ----
 static bool start(int count, char **arguments, bool later){
 	static char crash[] = "crash", apart[] = "terminal", option[] = "--later";
