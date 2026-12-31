@@ -28,6 +28,7 @@ static bool keyboard = false;
 static bool choosing = false; // the button's still held
 static size_t chosen_from, chosen_to; // (the same: nothing is)
 static u32 back = 0, most = 0; // how far back this is, and could be
+static u32 want_width, want_height; // how large someone wants the window, in pixels (0: they haven't said)
 
 static bool is_chosen(size_t at){
 	return (at >= chosen_from) != (at >= chosen_to);
@@ -123,28 +124,90 @@ static void draw_bar(void){
 	ge_changed(window, left, 0, EDGE - 1, room);
 }
 
+// ---- How large it is ----
+#define LEAST_WIDTH 20 // (in characters)
+#define LEAST_HEIGHT 3
+
+static u32 characters(u32 pixels, u32 each, u32 least){
+	const u32 count = (pixels > 2 * EDGE) ? (pixels - 2 * EDGE) / each : 0;
+	return (count < least) ? least : (count > CONSOLE_SIZE_MAX) ? CONSOLE_SIZE_MAX : count;
+}
+
+static void draw_all(void){
+	const u32 wide = window->picture.width, high = window->picture.height;
+	draw_fill(&window->picture, 0, 0, wide, high, PAPER);
+	ge_changed(window, 0, 0, wide, high);
+	for(u32 y = 0; y < height; y++){
+		draw_cells(0, y, width);
+	}
+	draw_bar();
+}
+
+// There's a console here of another size, or the first one, so there's nothing in it yet
+static bool new_text(const console_view_answer *a){
+	char *room = malloc((size_t)a->width * a->height);
+	if(room == NULL){
+		return false;
+	}
+	free(text);
+	text = room;
+	width = a->width;
+	height = a->height;
+	memset(text, ' ', (size_t)width * height);
+	cursor_x = width; // (it isn't drawn until we know where it is)
+	cursor_y = height;
+	chosen_from = chosen_to = 0;
+	choosing = false;
+	back = most = 0;
+	return true;
+}
+
 static bool open_window(const console_view_answer *a){
 	u32 screen_width, screen_height;
 	ge_screen(&screen_width, &screen_height);
 	font = draw_font_for(screen_width);
-	width = a->width;
-	height = a->height;
-	cursor_x = cursor_y = back = most = 0;
-	chosen_from = chosen_to = 0;
-	choosing = false;
-	text = malloc((size_t)width * height);
-	const u32 wide = width * font->width + 2 * EDGE, high = height * font->height + 2 * EDGE;
-	window = (text != NULL) ? ge_window_new(a->name, wide, high) : NULL;
+	want_width = want_height = 0;
+	if(!new_text(a)){
+		return false;
+	}
+	window = ge_window_new(a->name, width * font->width + 2 * EDGE, height * font->height + 2 * EDGE);
 	if(window == NULL){
 		free(text);
 		text = NULL;
 		return false;
 	}
-	memset(text, ' ', (size_t)width * height);
-	ge_limits(window, wide, high, wide, high);
-	draw_fill(&window->picture, 0, 0, wide, high, PAPER);
-	ge_changed(window, 0, 0, wide, high);
+	ge_limits(window, LEAST_WIDTH * font->width + 2 * EDGE, LEAST_HEIGHT * font->height + 2 * EDGE, 0, 0);
+	draw_all();
 	return true;
+}
+
+// The console's another size now. The window has what someone asked for, if that's why, and otherwise it's just large enough
+static bool other_size(const console_view_answer *a){
+	if(!new_text(a)){
+		return false;
+	}
+	const bool ours = want_width != 0 && characters(want_width, font->width, LEAST_WIDTH) == width &&
+		characters(want_height, font->height, LEAST_HEIGHT) == height;
+	const u32 wide = ours ? want_width : width * font->width + 2 * EDGE, high = ours ? want_height : height * font->height + 2 * EDGE;
+	if((wide != window->picture.width || high != window->picture.height) && !ge_size(window, wide, high)){
+		return false;
+	}
+	draw_all();
+	return true;
+}
+
+static void window_sized(u32 wide, u32 high){
+	const u32 across = characters(wide, font->width, LEAST_WIDTH), down = characters(high, font->height, LEAST_HEIGHT);
+	// (the picture has to have room for them, whatever's asked for)
+	const u32 least_wide = LEAST_WIDTH * font->width + 2 * EDGE, least_high = LEAST_HEIGHT * font->height + 2 * EDGE;
+	want_width = (wide < least_wide) ? least_wide : wide;
+	want_height = (high < least_high) ? least_high : high;
+	if(across != width || down != height){
+		change_size(across, down); // (the window's that size once the console is, so it's never empty)
+	}else if((want_width != window->picture.width || want_height != window->picture.height) && ge_size(window, want_width, want_height)){
+		draw_all();
+		ge_show(window);
+	}
 }
 
 // Only what's different is drawn. (A row can have a few characters changed in the middle, or just one that was typed)
@@ -167,7 +230,9 @@ static void show_row(u32 y, const char *row){
 
 bool screen_show(const console_view_answer *a){
 	if(window != NULL && (a->width != width || a->height != height)){
-		screen_close(); // (it's another console)
+		if(!other_size(a)){
+			return false;
+		}
 	}
 	if(window == NULL && !open_window(a)){
 		return false;
@@ -253,6 +318,8 @@ void screen_event(const ge_event *e){
 		keyboard = e->pressed;
 		draw_cursor();
 		ge_show(window);
+	}else if(e->type == GE_SIZE){
+		window_sized(e->x, e->y);
 	}else if(e->type == GE_CLOSE){
 		stop_program();
 	}

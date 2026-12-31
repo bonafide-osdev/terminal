@@ -18,6 +18,8 @@ void type_text(const char *text, size_t length);
 // Show what was there before: this many rows further back
 void look_back(int rows);
 void stop_program(void);
+// The window's large enough for this many characters now
+void change_size(u32 width, u32 height);
 
 // ---- screen.c: the window ----
 // Some of the console's rows have changed. The first of these makes the window. false: there can't be one

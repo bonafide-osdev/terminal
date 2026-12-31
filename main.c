@@ -98,6 +98,13 @@ void look_back(int rows){
 	ipc_reply(console_cap, &cvb, sizeof(cvb), NULL, 0);
 }
 
+void change_size(u32 width, u32 height){
+	console_view_size cvs = { { CONSOLE_VIEW_SIZE_US, sizeof(cvs) - sizeof(console_packet) }, place, width, height };
+	while(!ipc_reply(console_cap, &cvs, sizeof(cvs), NULL, 0) && !over){ // (it has to have the last of these)
+		usleep(10000);
+	}
+}
+
 // ---- The program ----
 static bool start(int count, char **arguments, bool later){
 	static char crash[] = "crash", apart[] = "terminal", option[] = "--later";
